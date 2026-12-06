@@ -1,0 +1,38 @@
+{
+  "name": "agent-loop",
+  "version": "0.2.0",
+  "description": "Turn your existing ChatGPT, Claude, and Grok Build subscriptions into an adversarial Reviewer <-> Implementer coding loop with zero API token bills.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "agent-loop": "./bin/agent-loop.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "ai",
+    "agent",
+    "codex",
+    "claude",
+    "grok",
+    "cursor",
+    "cli",
+    "code-review",
+    "orchestrator"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oktoberlin/agent-loop.git"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "start": "node src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

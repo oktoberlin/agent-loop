@@ -1,0 +1,121 @@
+import type { BoundedDiff, TestRunResult } from "./types.ts";
+
+export interface InitialPlanPromptInput {
+  goal: string;
+  repoOverview: string;
+  testCmd?: string;
+}
+
+export interface ReviewPromptInput {
+  goal: string;
+  round: number;
+  maxRounds: number;
+  implementerSummary: string;
+  testResult?: TestRunResult;
+  cumulativeDiff: BoundedDiff;
+  roundDeltaDiff: BoundedDiff;
+  consecutiveEmptyRounds: number;
+}
+
+/**
+ * Builds the Round 0 prompt asking the read-only Reviewer to inspect the repo
+ * and produce the first implementation prompt for Grok Build.
+ */
+export function buildInitialPlanPrompt(input: InitialPlanPromptInput): string {
+  const testInfo = input.testCmd
+    ? `Automated verification command that will run after implementation:\n\`${input.testCmd}\``
+    : "No automated test command was configured; include concrete self-verification steps in your prompt.";
+
+  return [
+    "You are the Lead Architect & Reviewer in an automated two-model engineering loop.",
+    "You are strictly READ-ONLY. Another agent (the Implementer) will write code and run edits.",
+    "",
+    "## User Goal",
+    input.goal,
+    "",
+    "## Repository Context",
+    input.repoOverview,
+    "",
+    "## Verification Context",
+    testInfo,
+    "",
+    "## Your Task (Round 0 — Planning)",
+    "1. Briefly inspect any relevant existing files in the repository if needed (read-only).",
+    "2. Produce a crisp, self-contained implementation prompt (`next_prompt`) for the Implementer.",
+    "   - Specify exact target files, desired behavior, edge cases, and verification steps.",
+    "   - Keep the scope tightly aligned with the user's goal (no unrelated refactoring).",
+    "3. Return ONLY valid JSON matching the required schema:",
+    '   - Set `verdict` to `"CHANGES_REQUESTED"` (so Round 1 implementation runs), or `"BLOCKED"` only if the goal is impossible without human clarification/credentials.',
+    "   - Set `summary` to a concise summary of the architectural plan.",
+    "   - Set `findings` to `[]` for Round 0.",
+    "   - Set `next_prompt` to the complete, actionable prompt to hand to the Implementer.",
+  ].join("\n");
+}
+
+/**
+ * Builds the post-implementation review prompt for Round 1..N.
+ */
+export function buildReviewPrompt(input: ReviewPromptInput): string {
+  const testSection = input.testResult
+    ? [
+        `Command: \`${input.testResult.command}\``,
+        `Status: ${input.testResult.passed ? "PASSED" : "FAILED"} (exit code ${input.testResult.exitCode}, ${input.testResult.durationMs}ms)`,
+        "Output tail:",
+        "```",
+        input.testResult.outputTail || "(no output)",
+        "```",
+      ].join("\n")
+    : "No --test-cmd configured.";
+
+  const deltaSection = input.roundDeltaDiff.isEmpty
+    ? "(No file changes occurred during this round.)"
+    : [
+        `Changed files (${input.roundDeltaDiff.changedFiles.length}): ${input.roundDeltaDiff.changedFiles.join(", ")}`,
+        input.roundDeltaDiff.stat,
+        "```diff",
+        input.roundDeltaDiff.diff,
+        "```",
+      ].join("\n");
+
+  const cumulativeSection = input.cumulativeDiff.isEmpty
+    ? "(No cumulative changes vs base snapshot.)"
+    : [
+        `Changed files vs base (${input.cumulativeDiff.changedFiles.length}): ${input.cumulativeDiff.changedFiles.join(", ")}`,
+        input.cumulativeDiff.stat,
+        "```diff",
+        input.cumulativeDiff.diff,
+        "```",
+      ].join("\n");
+
+  const stallNote =
+    input.consecutiveEmptyRounds > 0
+      ? `\nNOTE: Consecutive empty-diff rounds so far: ${input.consecutiveEmptyRounds}. If the task is already complete and verified, return APPROVED; otherwise give ultra-specific file edits or return BLOCKED if stuck.\n`
+      : "";
+
+  return [
+    `You are the Lead Code Reviewer (Round ${input.round} of ${input.maxRounds}) in a two-model engineering loop.`,
+    "You are strictly READ-ONLY. Evaluate the Implementer's work objectively against the goal, code quality, edge cases, and test results.",
+    "",
+    "## User Goal",
+    input.goal,
+    "",
+    "## Implementer Report",
+    input.implementerSummary.trim() || "(Implementer produced no text summary.)",
+    "",
+    "## Verification / Test Result",
+    testSection,
+    "",
+    "## Changes Made In This Round (Delta)",
+    deltaSection,
+    "",
+    "## Cumulative Changes From Base",
+    cumulativeSection,
+    stallNote,
+    "## Review Rules & Output Schema",
+    "- You may read files directly in the repository (read-only) if diff truncation hid context you need.",
+    '- Return `"APPROVED"` ONLY when the goal is fully met, there are no critical or major issues, and automated tests (if configured) passed. Set `next_prompt` to `""`.',
+    '- Return `"CHANGES_REQUESTED"` when fixes or missing work remain. Populate `findings` accurately (`critical` | `major` | `minor`) and write a focused `next_prompt` telling the Implementer exactly what to fix next (do not ask it to rewrite things that already work).',
+    '- Return `"BLOCKED"` only if missing credentials, external dependencies, or ambiguous requirements prevent progress without human input.',
+    "- Respond ONLY with JSON matching the required schema.",
+  ].join("\n");
+}

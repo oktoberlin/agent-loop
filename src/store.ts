@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { RunManifest } from "./types.ts";
+import { assertSafeRunId } from "./validate.ts";
 
 export function getAgentLoopHome(): string {
   return process.env.AGENT_LOOP_HOME || path.join(os.homedir(), ".agent-loop");
@@ -10,6 +11,16 @@ export function getAgentLoopHome(): string {
 
 export function getRunsDir(): string {
   return path.join(getAgentLoopHome(), "runs");
+}
+
+function resolveContainedRunPath(runId: string): string {
+  const safeId = assertSafeRunId(runId);
+  const runsRoot = path.resolve(getRunsDir());
+  const runDir = path.resolve(runsRoot, safeId);
+  if (!runDir.startsWith(runsRoot + path.sep)) {
+    throw new Error(`Invalid run ID "${runId}": path escapes runs directory.`);
+  }
+  return runDir;
 }
 
 export function generateRunId(): string {
@@ -29,8 +40,16 @@ export function generateRunId(): string {
 }
 
 export async function createRunDir(runId: string): Promise<string> {
-  const runDir = path.join(getRunsDir(), runId);
-  await fs.mkdir(runDir, { recursive: true });
+  const homeDir = getAgentLoopHome();
+  const runsDir = getRunsDir();
+  const runDir = resolveContainedRunPath(runId);
+
+  await fs.mkdir(homeDir, { recursive: true, mode: 0o700 });
+  await fs.chmod(homeDir, 0o700).catch(() => {});
+  await fs.mkdir(runsDir, { recursive: true, mode: 0o700 });
+  await fs.chmod(runsDir, 0o700).catch(() => {});
+  await fs.mkdir(runDir, { recursive: true, mode: 0o700 });
+  await fs.chmod(runDir, 0o700).catch(() => {});
   return runDir;
 }
 
@@ -40,12 +59,17 @@ export async function saveManifest(
 ): Promise<void> {
   const target = path.join(runDir, "manifest.json");
   const tmp = path.join(runDir, `manifest.${process.pid}.tmp.json`);
-  await fs.writeFile(tmp, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  await fs.writeFile(tmp, JSON.stringify(manifest, null, 2) + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  await fs.chmod(tmp, 0o600).catch(() => {});
   await fs.rename(tmp, target);
 }
 
 export async function loadManifest(runId: string): Promise<RunManifest> {
-  const target = path.join(getRunsDir(), runId, "manifest.json");
+  const runDir = resolveContainedRunPath(runId);
+  const target = path.join(runDir, "manifest.json");
   const raw = await fs.readFile(target, "utf8");
   return JSON.parse(raw) as RunManifest;
 }
@@ -78,7 +102,12 @@ export async function writeRoundArtifact(
   filename: string,
   content: string,
 ): Promise<string> {
-  const filePath = path.join(runDir, filename);
-  await fs.writeFile(filePath, content, "utf8");
+  const baseName = path.basename(filename);
+  if (baseName !== filename) {
+    throw new Error(`Invalid round artifact filename "${filename}".`);
+  }
+  const filePath = path.join(runDir, baseName);
+  await fs.writeFile(filePath, content, { encoding: "utf8", mode: 0o600 });
+  await fs.chmod(filePath, 0o600).catch(() => {});
   return filePath;
 }

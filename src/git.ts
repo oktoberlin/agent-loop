@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { runProc } from "./proc.ts";
 import type { BoundedDiff, GitSnapshot } from "./types.ts";
+import { assertSafeSnapshotRef } from "./validate.ts";
 
 async function git(
   repoPath: string,
@@ -99,10 +100,9 @@ export async function snapshotWorkingTree(
   message: string,
   parentCommit?: string,
 ): Promise<GitSnapshot> {
-  const tmpIndexPath = path.join(
-    os.tmpdir(),
-    `agent-loop-idx-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  );
+  const safeRef = assertSafeSnapshotRef(refName);
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "agent-loop-idx-"));
+  const tmpIndexPath = path.join(tmpDir, "index");
 
   // Do NOT pre-create tmpIndexPath: git treats an empty 0-byte file as a corrupt index.
   const indexEnv: NodeJS.ProcessEnv = {
@@ -125,11 +125,11 @@ export async function snapshotWorkingTree(
     commitArgs.push("-m", message);
 
     const commitHash = (await git(repoPath, commitArgs, indexEnv)).trim();
-    await git(repoPath, ["update-ref", refName, commitHash]);
+    await git(repoPath, ["update-ref", safeRef, commitHash]);
 
-    return { refName, commitHash, treeHash };
+    return { refName: safeRef, commitHash, treeHash };
   } finally {
-    await fs.rm(tmpIndexPath, { force: true });
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -198,10 +198,11 @@ export async function restoreSnapshot(
   repoPath: string,
   refName: string,
 ): Promise<{ safetyRef: string; restoredTree: string }> {
+  const safeTargetRef = assertSafeSnapshotRef(refName);
   const safetyRef = `refs/agent-loop/pre-rollback-${Date.now()}`;
-  await snapshotWorkingTree(repoPath, safetyRef, `Pre-rollback safety snapshot before restoring ${refName}`);
+  await snapshotWorkingTree(repoPath, safetyRef, `Pre-rollback safety snapshot before restoring ${safeTargetRef}`);
 
-  const treeHash = (await git(repoPath, ["rev-parse", "--verify", `${refName}^{tree}`])).trim();
+  const treeHash = (await git(repoPath, ["rev-parse", "--verify", `${safeTargetRef}^{tree}`])).trim();
   await git(repoPath, ["read-tree", "--reset", "-u", treeHash]);
   await git(repoPath, ["clean", "-fd"]);
 

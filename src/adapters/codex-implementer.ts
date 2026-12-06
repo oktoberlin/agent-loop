@@ -7,6 +7,7 @@ import type {
   ImplementerRequest,
   ImplementerResponse,
 } from "../types.ts";
+import { assertSafeCliValue, sanitizeSubscriptionEnv } from "../validate.ts";
 import { extractImplementerOutput } from "./grok-implementer.ts";
 
 export interface CodexImplementerOptions {
@@ -14,6 +15,7 @@ export interface CodexImplementerOptions {
   model?: string;
   extraArgs?: string[];
   tempDir: string;
+  allowApiKeys?: boolean;
 }
 
 /**
@@ -44,6 +46,7 @@ export function createCodexImplementer(
         "-s",
         "workspace-write",
         "--approve-for-me",
+        "--ignore-rules",
         "-C",
         req.repoPath,
         "-o",
@@ -52,7 +55,7 @@ export function createCodexImplementer(
       ];
 
       if (opts.model) {
-        args.push("--model", opts.model);
+        args.push("--model", assertSafeCliValue(opts.model, "implementer model"));
       }
       if (opts.extraArgs && opts.extraArgs.length > 0) {
         args.push(...opts.extraArgs);
@@ -62,6 +65,7 @@ export function createCodexImplementer(
       try {
         const res = await runProc(binary, args, {
           cwd: req.repoPath,
+          env: sanitizeSubscriptionEnv(process.env, opts.allowApiKeys),
           stdin: req.prompt,
           timeoutMs: req.timeoutMs,
           onStdoutChunk: req.onLog,

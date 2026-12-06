@@ -97,11 +97,13 @@ agent-loop run \
 
 ## Safety Guardrails
 
+- **Untrusted Repo Protection:** Project-local `./agent-loop.json` files can only set non-executing preferences (`reviewer`, `implementer`, `maxRounds`, etc.). Shell commands (`testCmd`) and CLI flag overrides (`*ExtraArgs`) are ignored unless you explicitly pass `--trust-project-config`.
+- **Isolated Read-Only Reviewers:** Reviewers run in read-only sandbox/plan mode with repo-local hooks, `.mcp.json`, and project `.rules` disabled (`--setting-sources user --strict-mcp-config` for Claude; `--ignore-rules` for Codex).
+- **Subscription Billing Protection:** Ambient API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `CURSOR_API_KEY`) are stripped from child CLIs by default so runs stay on your flat-rate subscriptions (pass `--allow-api-keys` to opt in).
 - **Test Gate Override:** If `--test-cmd` fails, `agent-loop` automatically overrides a premature `APPROVED` verdict back to `CHANGES_REQUESTED` with the failing test output attached.
-- **Dedicated Branch + Non-Destructive Snapshots:** Creates `agent-loop/<run-id>` (opt out with `--no-branch`) and snapshots every round into `refs/agent-loop/<run-id>/round-N` using a temporary `GIT_INDEX_FILE` — your staging area and commit history stay clean.
-- **Stall Protection:** Automatically aborts after 2 consecutive rounds with zero file changes so you never burn subscription quota on a stuck loop.
-- **Human-in-the-Loop Option:** Pass `--pause` to review and confirm each prompt before it goes to the Implementer.
-- **Zero Repo Pollution:** All manifests, prompts, diffs, and logs live outside your repo in `~/.agent-loop/runs/<run-id>/` (override via `AGENT_LOOP_HOME`).
+- **Dedicated Branch + Non-Destructive Snapshots:** Creates `agent-loop/<run-id>` (opt out with `--no-branch`) and snapshots every round into `refs/agent-loop/<run-id>/round-N` using a private temporary `GIT_INDEX_FILE` — your staging area and commit history stay clean.
+- **Stall Protection & Human-in-the-Loop:** Stops after 2 consecutive empty-diff rounds, enforces `--max-rounds`, and supports `--pause` (recommended when reviewing untrusted repositories).
+- **Private External Store:** All manifests, prompts, diffs, and logs live outside your repo in `~/.agent-loop/runs/<run-id>/` with `0700`/`0600` permissions (override via `AGENT_LOOP_HOME`).
 
 ---
 

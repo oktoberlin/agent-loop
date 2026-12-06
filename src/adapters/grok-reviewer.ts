@@ -12,12 +12,15 @@ import type {
   ReviewerRequest,
   ReviewerResponse,
 } from "../types.ts";
+import { assertSafeCliValue, sanitizeSubscriptionEnv } from "../validate.ts";
 
 export interface GrokReviewerOptions {
   provider: "grok" | "cursor-agent";
   binary?: string;
   model?: string;
   extraArgs?: string[];
+  allowApiKeys?: boolean;
+  unsafeNoSandbox?: boolean;
 }
 
 /**
@@ -58,18 +61,21 @@ export function createGrokReviewer(
       }
 
       const useUnifiedGrok = await isUnifiedGrokBinary(binary);
-      const env: NodeJS.ProcessEnv = { ...process.env };
+      const env = sanitizeSubscriptionEnv(process.env, opts.allowApiKeys);
       const args: string[] = [];
-      let promptFilePath: string | undefined;
+      let promptTempDir: string | undefined;
 
       try {
         if (useUnifiedGrok) {
           env.GROK_DISABLE_AUTOUPDATER = "1";
-          promptFilePath = path.join(
-            os.tmpdir(),
-            `agent-loop-grok-review-${process.pid}-${Date.now()}.txt`,
+          promptTempDir = await fs.mkdtemp(
+            path.join(os.tmpdir(), "agent-loop-grok-review-"),
           );
-          await fs.writeFile(promptFilePath, req.prompt, "utf8");
+          const promptFilePath = path.join(promptTempDir, "prompt.txt");
+          await fs.writeFile(promptFilePath, req.prompt, {
+            encoding: "utf8",
+            mode: 0o600,
+          });
 
           args.push(
             "--prompt-file",
@@ -85,11 +91,14 @@ export function createGrokReviewer(
             "--tools",
             "Read,Glob,Grep",
           );
+          if (!opts.unsafeNoSandbox) {
+            args.push("--sandbox", "enabled");
+          }
           if (opts.model) {
-            args.push("--model", opts.model);
+            args.push("--model", assertSafeCliValue(opts.model, "reviewer model"));
           }
           if (req.sessionId) {
-            args.push("--resume", req.sessionId);
+            args.push("--resume", assertSafeCliValue(req.sessionId, "session ID"));
           }
           if (opts.extraArgs && opts.extraArgs.length > 0) {
             args.push(...opts.extraArgs);
@@ -97,7 +106,7 @@ export function createGrokReviewer(
         } else {
           args.push("-p", "--output-format", "json", "--mode=plan", "--trust");
           if (opts.model) {
-            args.push("--model", opts.model);
+            args.push("--model", assertSafeCliValue(opts.model, "reviewer model"));
           }
           if (opts.extraArgs && opts.extraArgs.length > 0) {
             args.push(...opts.extraArgs);
@@ -133,8 +142,8 @@ export function createGrokReviewer(
           durationMs: res.durationMs,
         };
       } finally {
-        if (promptFilePath) {
-          await fs.rm(promptFilePath, { force: true }).catch(() => {});
+        if (promptTempDir) {
+          await fs.rm(promptTempDir, { recursive: true, force: true }).catch(() => {});
         }
       }
     },

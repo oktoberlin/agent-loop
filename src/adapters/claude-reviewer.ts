@@ -9,11 +9,13 @@ import type {
   ReviewerRequest,
   ReviewerResponse,
 } from "../types.ts";
+import { assertSafeCliValue, sanitizeSubscriptionEnv } from "../validate.ts";
 
 export interface ClaudeReviewerOptions {
   binary?: string;
   model?: string;
   extraArgs?: string[];
+  allowApiKeys?: boolean;
 }
 
 /**
@@ -44,13 +46,16 @@ export function createClaudeReviewer(
         "plan",
         "--tools",
         "Read,Glob,Grep",
+        "--setting-sources",
+        "user",
+        "--strict-mcp-config",
       ];
 
       if (opts.model) {
-        args.push("--model", opts.model);
+        args.push("--model", assertSafeCliValue(opts.model, "reviewer model"));
       }
       if (req.sessionId) {
-        args.push("--resume", req.sessionId);
+        args.push("--resume", assertSafeCliValue(req.sessionId, "session ID"));
       }
       if (opts.extraArgs && opts.extraArgs.length > 0) {
         args.push(...opts.extraArgs);
@@ -58,6 +63,7 @@ export function createClaudeReviewer(
 
       const res = await runProc(binary, args, {
         cwd: req.repoPath,
+        env: sanitizeSubscriptionEnv(process.env, opts.allowApiKeys),
         stdin: req.prompt,
         timeoutMs: req.timeoutMs,
         onStderrChunk: req.onLog,

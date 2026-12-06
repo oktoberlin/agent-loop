@@ -31,12 +31,14 @@ export function buildAdapters(
         model: config.reviewerModel,
         extraArgs: config.reviewerExtraArgs,
         tempDir,
+        allowApiKeys: config.allowApiKeys,
       });
       break;
     case "claude":
       reviewer = createClaudeReviewer({
         model: config.reviewerModel,
         extraArgs: config.reviewerExtraArgs,
+        allowApiKeys: config.allowApiKeys,
       });
       break;
     case "grok":
@@ -45,6 +47,8 @@ export function buildAdapters(
         provider: config.reviewer,
         model: config.reviewerModel,
         extraArgs: config.reviewerExtraArgs,
+        allowApiKeys: config.allowApiKeys,
+        unsafeNoSandbox: config.unsafeNoSandbox,
       });
       break;
     case "mock":
@@ -63,12 +67,15 @@ export function buildAdapters(
         model: config.implementerModel,
         maxTurns: config.maxImplementerTurns,
         extraArgs: config.implementerExtraArgs,
+        allowApiKeys: config.allowApiKeys,
+        unsafeNoSandbox: config.unsafeNoSandbox,
       });
       break;
     case "claude":
       implementer = createClaudeImplementer({
         model: config.implementerModel,
         extraArgs: config.implementerExtraArgs,
+        allowApiKeys: config.allowApiKeys,
       });
       break;
     case "codex":
@@ -76,6 +83,7 @@ export function buildAdapters(
         model: config.implementerModel,
         extraArgs: config.implementerExtraArgs,
         tempDir,
+        allowApiKeys: config.allowApiKeys,
       });
       break;
     case "mock":

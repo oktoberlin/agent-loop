@@ -11,12 +11,14 @@ import type {
   ReviewerRequest,
   ReviewerResponse,
 } from "../types.ts";
+import { assertSafeCliValue, sanitizeSubscriptionEnv } from "../validate.ts";
 
 export interface CodexReviewerOptions {
   binary?: string;
   model?: string;
   extraArgs?: string[];
   tempDir: string;
+  allowApiKeys?: boolean;
 }
 
 /**
@@ -62,15 +64,27 @@ export function createCodexReviewer(
 
       const args: string[] = ["exec"];
       if (req.sessionId) {
-        args.push("resume", req.sessionId, "-c", 'sandbox_mode="read-only"');
+        args.push(
+          "resume",
+          assertSafeCliValue(req.sessionId, "session ID"),
+          "-c",
+          'sandbox_mode="read-only"',
+        );
       } else {
         args.push("-s", "read-only", "-C", req.repoPath);
       }
 
-      args.push("--output-schema", schemaPath, "-o", lastMsgPath, "--json");
+      args.push(
+        "--ignore-rules",
+        "--output-schema",
+        schemaPath,
+        "-o",
+        lastMsgPath,
+        "--json",
+      );
 
       if (opts.model) {
-        args.push("--model", opts.model);
+        args.push("--model", assertSafeCliValue(opts.model, "reviewer model"));
       }
       if (opts.extraArgs && opts.extraArgs.length > 0) {
         args.push(...opts.extraArgs);
@@ -79,6 +93,7 @@ export function createCodexReviewer(
 
       const res = await runProc(binary, args, {
         cwd: req.repoPath,
+        env: sanitizeSubscriptionEnv(process.env, opts.allowApiKeys),
         stdin: req.prompt,
         timeoutMs: req.timeoutMs,
         onStderrChunk: req.onLog,

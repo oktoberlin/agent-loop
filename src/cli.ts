@@ -4,7 +4,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { buildAdapters } from "./adapters/index.ts";
-import { loadLayeredConfig } from "./config.ts";
+import { loadLayeredConfigDetails } from "./config.ts";
 import { runDemo } from "./demo.ts";
 import { formatDoctorReport, runDoctorChecks } from "./doctor.ts";
 import { restoreSnapshot } from "./git.ts";
@@ -19,6 +19,11 @@ import type {
   RunConfig,
 } from "./types.ts";
 import { c, createCliEventRenderer, renderRunSummary } from "./ui.ts";
+import {
+  assertSafeCliValue,
+  assertSafeRoundArg,
+  assertSafeRunId,
+} from "./validate.ts";
 
 const KNOWN_COMMANDS = new Set([
   "init",
@@ -63,6 +68,9 @@ Run Options:
   --max-diff-bytes <n>            Max diff bytes sent to reviewer (default: 40000)
   --keep-reviewer-session         Reuse reviewer session/thread ID across rounds
   --pause                         Confirm each prompt before running implementer
+  --trust-project-config          Allow testCmd & extraArgs from <repo>/agent-loop.json
+  --allow-api-keys                Keep OPENAI/ANTHROPIC/XAI/CURSOR API keys from env
+  --unsafe-no-sandbox             Disable --sandbox enabled when running grok
   --allow-dirty                   Allow running on a repo with uncommitted changes
   --no-branch                     Stay on current branch instead of agent-loop/<run-id>
   --verbose                       Stream subprocess output lines
@@ -133,6 +141,9 @@ async function handleRun(args: string[]): Promise<number> {
       "max-diff-bytes": { type: "string" },
       "keep-reviewer-session": { type: "boolean", default: false },
       pause: { type: "boolean", default: false },
+      "trust-project-config": { type: "boolean", default: false },
+      "allow-api-keys": { type: "boolean", default: false },
+      "unsafe-no-sandbox": { type: "boolean", default: false },
       "allow-dirty": { type: "boolean", default: false },
       "no-branch": { type: "boolean", default: false },
       verbose: { type: "boolean", default: false },
@@ -146,9 +157,22 @@ async function handleRun(args: string[]): Promise<number> {
     return 0;
   }
 
+  const trustProjectConfig = Boolean(parsed.values["trust-project-config"]);
   const initialRepo = parsed.values.repo || process.cwd();
-  const fileConfig = await loadLayeredConfig(initialRepo, parsed.values.config);
-  const resolvedRepo = path.resolve(parsed.values.repo ?? fileConfig.repo ?? process.cwd());
+  const { config: fileConfig, ignoredProjectKeys, projectConfigPath } =
+    await loadLayeredConfigDetails(initialRepo, parsed.values.config, {
+      trustProjectConfig,
+    });
+
+  if (ignoredProjectKeys.length > 0) {
+    process.stderr.write(
+      `${c.yellow("warning:")} Ignored restricted key(s) in ${projectConfigPath}: ${ignoredProjectKeys.join(", ")}. Pass --trust-project-config if you trust this repository.\n`,
+    );
+  }
+
+  const resolvedRepo = path.resolve(
+    parsed.values.repo ?? fileConfig.repo ?? process.cwd(),
+  );
 
   const positionalGoal = parsed.positionals.join(" ").trim();
   let goal =
@@ -163,19 +187,30 @@ async function handleRun(args: string[]): Promise<number> {
     );
   }
 
+  const reviewerModel =
+    parsed.values["reviewer-model"] ?? fileConfig.reviewerModel;
+  const implementerModel =
+    parsed.values["implementer-model"] ?? fileConfig.implementerModel;
+
+  if (reviewerModel) {
+    assertSafeCliValue(reviewerModel, "reviewer model");
+  }
+  if (implementerModel) {
+    assertSafeCliValue(implementerModel, "implementer model");
+  }
+
   const config: RunConfig = {
     repo: resolvedRepo,
     goal,
     reviewer: (parsed.values.reviewer ??
       fileConfig.reviewer ??
       "codex") as ReviewerProvider,
-    reviewerModel: parsed.values["reviewer-model"] ?? fileConfig.reviewerModel,
+    reviewerModel,
     reviewerExtraArgs: fileConfig.reviewerExtraArgs,
     implementer: (parsed.values.implementer ??
       fileConfig.implementer ??
       "grok") as ImplementerProvider,
-    implementerModel:
-      parsed.values["implementer-model"] ?? fileConfig.implementerModel,
+    implementerModel,
     implementerExtraArgs: fileConfig.implementerExtraArgs,
     maxRounds: parsePositiveInt(
       parsed.values["max-rounds"],
@@ -203,6 +238,11 @@ async function handleRun(args: string[]): Promise<number> {
       Boolean(fileConfig.keepReviewerSession),
     pauseBetweenRounds:
       parsed.values.pause || Boolean(fileConfig.pauseBetweenRounds),
+    trustProjectConfig,
+    allowApiKeys:
+      parsed.values["allow-api-keys"] || Boolean(fileConfig.allowApiKeys),
+    unsafeNoSandbox:
+      parsed.values["unsafe-no-sandbox"] || Boolean(fileConfig.unsafeNoSandbox),
     allowDirty: parsed.values["allow-dirty"] || Boolean(fileConfig.allowDirty),
     noBranch: parsed.values["no-branch"] || Boolean(fileConfig.noBranch),
     verbose: parsed.values.verbose || Boolean(fileConfig.verbose),
@@ -260,15 +300,16 @@ async function handleRollback(args: string[]): Promise<number> {
     return 0;
   }
 
-  const runId = parsed.positionals[0];
-  if (!runId) {
+  const rawRunId = parsed.positionals[0];
+  if (!rawRunId) {
     throw new Error(
       "Missing <run-id>. Usage: agent-loop rollback <run-id> [--round <n|base>]",
     );
   }
 
+  const runId = assertSafeRunId(rawRunId);
   const manifest = await loadManifest(runId);
-  const roundArg = parsed.values.round ?? "base";
+  const roundArg = assertSafeRoundArg(parsed.values.round ?? "base");
   const targetRef =
     roundArg === "base"
       ? manifest.baseSnapshot.refName

@@ -112,6 +112,9 @@ export interface RunConfig {
   noBranch: boolean;
   verbose: boolean;
   pauseBetweenRounds?: boolean;
+  trustProjectConfig?: boolean;
+  allowApiKeys?: boolean;
+  unsafeNoSandbox?: boolean;
   mockScenario?: string;
 }
 

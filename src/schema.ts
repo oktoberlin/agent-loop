@@ -177,15 +177,20 @@ export function extractJsonFromEnvelope(rawStdout: string): {
       const sessionId =
         typeof parsed.session_id === "string"
           ? parsed.session_id
-          : typeof parsed.thread_id === "string"
-            ? parsed.thread_id
-            : undefined;
+          : typeof parsed.sessionId === "string"
+            ? parsed.sessionId
+            : typeof parsed.thread_id === "string"
+              ? parsed.thread_id
+              : undefined;
 
       if (parsed.structured_output !== undefined) {
         return { payload: parsed.structured_output, sessionId };
       }
       if (parsed.result !== undefined) {
         return { payload: parsed.result, sessionId };
+      }
+      if (typeof parsed.text === "string" && parsed.verdict === undefined) {
+        return { payload: parsed.text, sessionId };
       }
       return { payload: parsed, sessionId };
     }
@@ -231,6 +236,9 @@ export function extractJsonFromEnvelope(rawStdout: string): {
     }
     if (typeof event.session_id === "string") {
       sessionId = event.session_id;
+    }
+    if (typeof event.sessionId === "string") {
+      sessionId = event.sessionId;
     }
     if (event.structured_output !== undefined) {
       lastMessagePayload = event.structured_output;

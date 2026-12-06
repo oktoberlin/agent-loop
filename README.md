@@ -44,13 +44,20 @@ flowchart TD
 
 ## 30-Second Quickstart
 
-### 1. Install (requires Node.js `>=22.18.0` and Git)
+### 1. Try it instantly or install globally (requires Node.js `>=22.18.0` and Git)
+
+Run the 2-second safe playground with zero installation:
 
 ```bash
-npm install -g github:oktoberlin/agent-loop
+npx @oktoberlin/agent-loop demo
 ```
 
-*(Or clone locally and run `npm link`.)*
+Or install globally from npm (or GitHub):
+
+```bash
+npm install -g @oktoberlin/agent-loop
+# or: npm install -g github:oktoberlin/agent-loop
+```
 
 ### 2. Check your CLIs & run the safe 2-second playground
 

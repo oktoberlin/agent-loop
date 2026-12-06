@@ -2,7 +2,7 @@
 
 **Make your existing ChatGPT, Claude, and Grok Build subscriptions review each other — zero API token bills.**
 
-[![Node.js >= 22.18](https://img.shields.io/badge/node-%3E%3D22.18-brightgreen)](#requirements)
+[![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](#requirements)
 [![Dependencies: 0](https://img.shields.io/badge/dependencies-0-blue)](#architecture)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](./LICENSE)
 
@@ -44,7 +44,7 @@ flowchart TD
 
 ## 30-Second Quickstart
 
-### 1. Try it instantly or install globally (requires Node.js `>=22.18.0` and Git)
+### 1. Try it instantly or install globally (requires Node.js `>=20.0.0` and Git)
 
 Run the 2-second safe playground with zero installation:
 

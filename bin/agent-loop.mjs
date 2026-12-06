@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { main } from "../src/cli.ts";
+import { main } from "../dist/cli.js";
 
 try {
   const code = await main(process.argv.slice(2));

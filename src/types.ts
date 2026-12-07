@@ -71,6 +71,7 @@ export interface RoundRecord {
   };
   testResult?: TestRunResult;
   snapshot?: GitSnapshot;
+  rolledBackRegressionToRound?: number;
   diffSummary?: {
     isEmpty: boolean;
     totalBytes: number;
@@ -112,6 +113,7 @@ export interface RunConfig {
   noBranch: boolean;
   verbose: boolean;
   pauseBetweenRounds?: boolean;
+  autoRollbackOnRegression?: boolean;
   trustProjectConfig?: boolean;
   allowApiKeys?: boolean;
   unsafeNoSandbox?: boolean;
@@ -128,6 +130,13 @@ export interface RunManifest {
   originalBranch: string;
   workingBranch?: string;
   baseSnapshot: GitSnapshot;
+  bestSnapshot?: {
+    round: number;
+    refName: string;
+    commitHash: string;
+    treeHash: string;
+    reason: string;
+  };
   reviewerSessionId?: string;
   implementerSessionId?: string;
   config: RunConfig;

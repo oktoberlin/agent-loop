@@ -181,6 +181,11 @@ export function renderRunSummary(m: RunManifest): string {
   if (lastRound?.snapshot) {
     lines.push(`${c.dim("Last Ref:")}     ${lastRound.snapshot.refName}`);
   }
+  if (m.bestSnapshot) {
+    lines.push(
+      `${c.dim("Best Ref:")}     ${m.bestSnapshot.refName} ${c.dim(`(round ${m.bestSnapshot.round}, ${m.bestSnapshot.reason})`)}`,
+    );
+  }
   if (lastRound?.review.decision.findings.length) {
     lines.push(c.bold("Remaining Findings:"));
     for (const f of lastRound.review.decision.findings) {
@@ -188,6 +193,16 @@ export function renderRunSummary(m: RunManifest): string {
     }
   }
   lines.push(`${c.dim("Inspect:")}      agent-loop inspect ${m.runId}`);
+  if (m.status !== "approved") {
+    lines.push(
+      `${c.dim("Resume:")}       agent-loop resume ${m.runId} --extra-rounds 3 --hint "..."`,
+    );
+  }
+  if (m.bestSnapshot && m.bestSnapshot.round > 0 && m.status !== "approved") {
+    lines.push(
+      `${c.dim("Rollback best:")} agent-loop rollback ${m.runId} --round ${m.bestSnapshot.round}`,
+    );
+  }
   lines.push(`${c.dim("Rollback:")}     agent-loop rollback ${m.runId} --round base`);
   lines.push(rule);
   return lines.join("\n");

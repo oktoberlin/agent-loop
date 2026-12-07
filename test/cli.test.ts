@@ -181,4 +181,41 @@ describe("config layering, shorthand CLI, demo, inspect & pause", () => {
     assert.equal(resumed.status, "approved");
     assert.deepEqual(approvedPrompts, [1, 2]);
   });
+
+  it("resumes a max_rounds_reached run via `agent-loop resume latest` with hint", async () => {
+    const { repo } = await makeTempRepo();
+    process.chdir(repo);
+
+    // Run 1 stops after Round 1 with maxRounds=1
+    const firstExit = await main([
+      "Create app.txt containing fixed",
+      "--reviewer",
+      "mock",
+      "--implementer",
+      "mock",
+      "--max-rounds",
+      "1",
+    ]);
+    assert.equal(firstExit, 2);
+
+    const runsBefore = await listRuns();
+    assert.equal(runsBefore.length, 1);
+    assert.equal(runsBefore[0]?.status, "max_rounds_reached");
+    assert.equal(runsBefore[0]?.rounds.length, 2); // Round 0 + Round 1
+
+    const resumeExit = await main([
+      "resume",
+      "latest",
+      "--extra-rounds",
+      "2",
+      "--hint",
+      "Apply final fix now",
+    ]);
+    assert.equal(resumeExit, 0);
+
+    const runsAfter = await listRuns();
+    assert.equal(runsAfter[0]?.status, "approved");
+    assert.equal(runsAfter[0]?.rounds.length, 3); // Round 0 + Round 1 + Round 2
+    assert.match(runsAfter[0]?.rounds[2]?.promptSent ?? "", /Apply final fix now/);
+  });
 });

@@ -108,8 +108,13 @@ agent-loop run \
 - **Isolated Read-Only Reviewers:** Reviewers run in read-only sandbox/plan mode with repo-local hooks, `.mcp.json`, and project `.rules` disabled (`--setting-sources user --strict-mcp-config` for Claude; `--ignore-rules` for Codex).
 - **Subscription Billing Protection:** Ambient API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `XAI_API_KEY`, `CURSOR_API_KEY`) are stripped from child CLIs by default so runs stay on your flat-rate subscriptions (pass `--allow-api-keys` to opt in).
 - **Test Gate Override:** If `--test-cmd` fails, `agent-loop` automatically overrides a premature `APPROVED` verdict back to `CHANGES_REQUESTED` with the failing test output attached.
-- **Dedicated Branch + Non-Destructive Snapshots:** Creates `agent-loop/<run-id>` (opt out with `--no-branch`) and snapshots every round into `refs/agent-loop/<run-id>/round-N` using a private temporary `GIT_INDEX_FILE` — your staging area and commit history stay clean.
-- **Stall Protection & Human-in-the-Loop:** Stops after 2 consecutive empty-diff rounds, enforces `--max-rounds`, and supports `--pause` (recommended when reviewing untrusted repositories).
+- **Dedicated Branch + Non-Destructive Snapshots:** Creates `agent-loop/<run-id>` (opt out with `--no-branch`), snapshots every round into `refs/agent-loop/<run-id>/round-N` using a private temporary `GIT_INDEX_FILE`, tracks your **best green snapshot**, and optionally auto-restores it on regression (`--auto-rollback-regression`).
+- **Smart Stall & Oscillation Protection:**
+  - Stops after 2 consecutive empty-diff rounds.
+  - Detects **A → B → A oscillation** when a round returns to an earlier round's exact git `treeHash`.
+  - Fingerprints failing `--test-cmd` output (ignoring timestamps/durations): injects a **Strategy Reset** prompt after 2 identical failures and stops cleanly after 3.
+- **Resume Stalled / Maxed-Out Runs:** Continue any stopped run from its last checkpoint (or rewind with `--from-round N`) with `--hint "..."` instead of starting over.
+- **Human-in-the-Loop:** Pass `--pause` to confirm each prompt before sending it to the Implementer (recommended on untrusted repositories).
 - **Private External Store:** All manifests, prompts, diffs, and logs live outside your repo in `~/.agent-loop/runs/<run-id>/` with `0700`/`0600` permissions (override via `AGENT_LOOP_HOME`).
 
 ---
@@ -122,6 +127,7 @@ agent-loop doctor                                  Verify installed CLIs & subsc
 agent-loop demo [--live]                           Run an isolated sandbox demo in /tmp
 agent-loop "<goal>"                                Shorthand run in current repo using saved config
 agent-loop run [<goal>] [options]                  Run with explicit flags
+agent-loop resume [<run-id>|latest] [options]      Continue a stopped run (--extra-rounds, --from-round, --hint)
 agent-loop runs                                    List recorded runs
 agent-loop inspect [<run-id>|latest] [--round N]   Inspect prompts, diffs, tests & findings
 agent-loop rollback <run-id> [--round <n|base>]    Restore repo cleanly to any snapshot

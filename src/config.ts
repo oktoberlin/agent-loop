@@ -20,6 +20,7 @@ export const SAFE_PROJECT_CONFIG_KEYS = new Set<string>([
   "maxDiffBytes",
   "keepReviewerSession",
   "pauseBetweenRounds",
+  "autoRollbackOnRegression",
 ]);
 
 export function getGlobalConfigPath(): string {

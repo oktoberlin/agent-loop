@@ -157,4 +157,80 @@ describe("orchestrator end-to-end", () => {
     assert.equal(manifest.status, "blocked");
     assert.equal(manifest.rounds.length, 2); // Round 0 + Round 1
   });
+
+  it("detects A -> B -> A oscillation via git treeHash and stops cleanly", async () => {
+    const { repo } = await setupEnvAndRepo();
+
+    const manifest = await runOrchestrator(
+      baseConfig(repo, { maxRounds: 5, testCmd: undefined }),
+      {
+        reviewer: createMockReviewer("oscillate"),
+        implementer: createMockImplementer("oscillate"),
+        log: () => {},
+        runId: "test-oscillate-run",
+      },
+    );
+
+    assert.equal(manifest.status, "stalled");
+    assert.equal(manifest.rounds.length, 4); // Round 0 + Round 1 + Round 2 + Round 3
+    assert.match(manifest.stopReason ?? "", /Oscillation detected/);
+  });
+
+  it("injects STRATEGY RESET on 2 identical test failures and aborts on 3", async () => {
+    const { repo, storeHome } = await setupEnvAndRepo();
+
+    const manifest = await runOrchestrator(
+      baseConfig(repo, { maxRounds: 5 }),
+      {
+        reviewer: createMockReviewer("repeat-fail"),
+        implementer: createMockImplementer("repeat-fail"),
+        log: () => {},
+        runId: "test-repeat-fail-run",
+      },
+    );
+
+    assert.equal(manifest.status, "stalled");
+    assert.equal(manifest.rounds.length, 4); // Round 0 + 3 failing rounds
+    assert.match(
+      manifest.stopReason ?? "",
+      /3 consecutive rounds with identical test failure/,
+    );
+
+    const r2Prompt = await fs.readFile(
+      path.join(storeHome, "runs", "test-repeat-fail-run", "round-02-review-prompt.txt"),
+      "utf8",
+    );
+    assert.match(r2Prompt, /STRATEGY RESET REQUIRED/);
+  });
+
+  it("tracks bestSnapshot and auto-rolls back regression to last passing round", async () => {
+    const { repo, storeHome } = await setupEnvAndRepo();
+
+    const manifest = await runOrchestrator(
+      baseConfig(repo, { maxRounds: 4, autoRollbackOnRegression: true }),
+      {
+        reviewer: createMockReviewer("regression"),
+        implementer: createMockImplementer("regression"),
+        log: () => {},
+        runId: "test-regression-run",
+      },
+    );
+
+    assert.equal(manifest.status, "approved");
+    assert.equal(manifest.rounds.length, 4); // Round 0..3
+    assert.equal(manifest.rounds[1]?.testResult?.passed, true);
+    assert.equal(manifest.rounds[2]?.testResult?.passed, false);
+    assert.equal(manifest.rounds[2]?.rolledBackRegressionToRound, 1);
+    assert.equal(manifest.rounds[3]?.testResult?.passed, true);
+    assert.equal(manifest.bestSnapshot?.round, 3);
+
+    const r2Prompt = await fs.readFile(
+      path.join(storeHome, "runs", "test-regression-run", "round-02-review-prompt.txt"),
+      "utf8",
+    );
+    assert.match(r2Prompt, /Regression Auto-Rollback Notice/);
+
+    const appContent = await fs.readFile(path.join(repo, "app.txt"), "utf8");
+    assert.equal(appContent, "fixed-clean\n");
+  });
 });

@@ -16,6 +16,8 @@ export interface ReviewPromptInput {
   cumulativeDiff: BoundedDiff;
   roundDeltaDiff: BoundedDiff;
   consecutiveEmptyRounds: number;
+  consecutiveIdenticalTestFailures?: number;
+  rolledBackToRound?: number;
 }
 
 function wrapUntrusted(label: string, content: string, nonce: string): string {
@@ -102,6 +104,31 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
       ? `\nNOTE: Consecutive empty-diff rounds so far: ${input.consecutiveEmptyRounds}. If the task is already complete and verified, return APPROVED; otherwise give ultra-specific file edits or return BLOCKED if stuck.\n`
       : "";
 
+  const strategyResetNote =
+    input.consecutiveIdenticalTestFailures &&
+    input.consecutiveIdenticalTestFailures >= 2
+      ? [
+          "",
+          "## STRATEGY RESET REQUIRED",
+          `WARNING: The exact same test failure has repeated ${input.consecutiveIdenticalTestFailures} consecutive rounds.`,
+          "The current approach is looping without resolving the root cause.",
+          "- Step back and inspect the underlying source/test files directly (read-only) instead of repeating small tweaks.",
+          "- Propose a fundamentally different fix in `next_prompt`, OR return `BLOCKED` if an external dependency/environment constraint prevents progress.",
+          "",
+        ].join("\n")
+      : "";
+
+  const rollbackNote =
+    input.rolledBackToRound !== undefined
+      ? [
+          "",
+          "## Regression Auto-Rollback Notice",
+          `Tests regressed in Round ${input.round}, so the working tree was automatically restored to Round ${input.rolledBackToRound}'s passing snapshot.`,
+          "Your `next_prompt` should build from that clean green baseline while avoiding the mistake shown in this round's delta diff above.",
+          "",
+        ].join("\n")
+      : "";
+
   return [
     `You are the Lead Code Reviewer (Round ${input.round} of ${input.maxRounds}) in a two-model engineering loop.`,
     "You are strictly READ-ONLY. Evaluate the Implementer's work objectively against the goal, code quality, edge cases, and test results.",
@@ -126,6 +153,8 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     "## Cumulative Changes From Base",
     cumulativeSection,
     stallNote,
+    strategyResetNote,
+    rollbackNote,
     "## Review Rules & Output Schema",
     "- You may read files directly in the repository (read-only) if diff truncation hid context you need.",
     '- Return `"APPROVED"` ONLY when the goal is fully met, there are no critical or major issues, and automated tests (if configured) passed. Set `next_prompt` to `""`.',

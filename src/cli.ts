@@ -10,7 +10,7 @@ import { formatDoctorReport, runDoctorChecks } from "./doctor.ts";
 import { restoreSnapshot } from "./git.ts";
 import { runInitWizard } from "./init.ts";
 import { handleInspect } from "./inspect.ts";
-import { runOrchestrator } from "./orchestrator.ts";
+import { resumeOrchestrator, runOrchestrator } from "./orchestrator.ts";
 import { listRuns, loadManifest } from "./store.ts";
 import type {
   ImplementerProvider,
@@ -30,6 +30,7 @@ const KNOWN_COMMANDS = new Set([
   "doctor",
   "demo",
   "run",
+  "resume",
   "runs",
   "inspect",
   "rollback",
@@ -48,6 +49,7 @@ Commands:
   doctor                                  Check CLIs & login status
   demo [--live]                           Run a sandboxed demo loop in /tmp
   run [<goal>] [options]                  Run Reviewer <-> Implementer loop
+  resume [<run-id>|latest] [options]      Continue a stalled/stopped run with extra rounds
   runs                                    List recorded runs
   inspect [<run-id>|latest] [--round N]   Show round-by-round prompts, diffs & verdicts
   rollback <run-id> [--round <n|base>]    Restore repo to any round snapshot
@@ -68,13 +70,14 @@ Run Options:
   --max-diff-bytes <n>            Max diff bytes sent to reviewer (default: 40000)
   --keep-reviewer-session         Reuse reviewer session/thread ID across rounds
   --pause                         Confirm each prompt before running implementer
+  --auto-rollback-regression      Restore last passing round automatically if tests regress
   --trust-project-config          Allow testCmd & extraArgs from <repo>/agent-loop.json
   --allow-api-keys                Keep OPENAI/ANTHROPIC/XAI/CURSOR API keys from env
   --unsafe-no-sandbox             Disable --sandbox enabled when running grok
   --allow-dirty                   Allow running on a repo with uncommitted changes
   --no-branch                     Stay on current branch instead of agent-loop/<run-id>
   --verbose                       Stream subprocess output lines
-  --mock-scenario <name>          default | premature-approve | stall | blocked
+  --mock-scenario <name>          default | premature-approve | stall | blocked | oscillate | repeat-fail | regression
   -h, --help                      Show help
 `;
 
@@ -141,6 +144,7 @@ async function handleRun(args: string[]): Promise<number> {
       "max-diff-bytes": { type: "string" },
       "keep-reviewer-session": { type: "boolean", default: false },
       pause: { type: "boolean", default: false },
+      "auto-rollback-regression": { type: "boolean", default: false },
       "trust-project-config": { type: "boolean", default: false },
       "allow-api-keys": { type: "boolean", default: false },
       "unsafe-no-sandbox": { type: "boolean", default: false },
@@ -238,6 +242,9 @@ async function handleRun(args: string[]): Promise<number> {
       Boolean(fileConfig.keepReviewerSession),
     pauseBetweenRounds:
       parsed.values.pause || Boolean(fileConfig.pauseBetweenRounds),
+    autoRollbackOnRegression:
+      parsed.values["auto-rollback-regression"] ||
+      Boolean(fileConfig.autoRollbackOnRegression),
     trustProjectConfig,
     allowApiKeys:
       parsed.values["allow-api-keys"] || Boolean(fileConfig.allowApiKeys),
@@ -325,6 +332,140 @@ async function handleRollback(args: string[]): Promise<number> {
   return 0;
 }
 
+async function handleResume(args: string[]): Promise<number> {
+  const parsed = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      "extra-rounds": { type: "string" },
+      "from-round": { type: "string" },
+      hint: { type: "string" },
+      pause: { type: "boolean", default: false },
+      "auto-rollback-regression": { type: "boolean", default: false },
+      reviewer: { type: "string" },
+      "reviewer-model": { type: "string" },
+      implementer: { type: "string" },
+      "implementer-model": { type: "string" },
+      "test-cmd": { type: "string" },
+      verbose: { type: "boolean", default: false },
+      "mock-scenario": { type: "string" },
+      help: { type: "boolean", short: "h", default: false },
+    },
+  });
+
+  if (parsed.values.help) {
+    process.stdout.write(
+      [
+        "Usage: agent-loop resume [<run-id>|latest] [options]",
+        "",
+        "Options:",
+        "  --extra-rounds <n>            Additional rounds to allow (default: 3)",
+        "  --from-round <n>              Rewind to snapshot round N (0 = base) before resuming",
+        "  --hint <text>                 Guidance injected into the resumed round prompt",
+        "  --pause                       Confirm each prompt before running implementer",
+        "  --auto-rollback-regression    Restore last passing round automatically if tests regress",
+        "  --reviewer <provider>         Override reviewer provider",
+        "  --reviewer-model <model>      Override reviewer model",
+        "  --implementer <provider>      Override implementer provider",
+        "  --implementer-model <model>   Override implementer model",
+        "  --test-cmd <cmd>              Override verification command",
+        "  --verbose                     Stream subprocess output lines",
+        "  --mock-scenario <name>        Override mock scenario",
+        "  -h, --help                    Show help",
+        "",
+      ].join("\n"),
+    );
+    return 0;
+  }
+
+  let runId = parsed.positionals[0] ?? "latest";
+  if (runId === "latest") {
+    const runs = await listRuns();
+    if (runs.length === 0) {
+      throw new Error("No recorded runs found to resume.");
+    }
+    runId = runs[0]!.runId;
+  } else {
+    runId = assertSafeRunId(runId);
+  }
+
+  const existing = await loadManifest(runId);
+  const extraRounds = parsePositiveInt(
+    parsed.values["extra-rounds"],
+    3,
+    "--extra-rounds",
+  );
+
+  let fromRound: number | undefined;
+  if (parsed.values["from-round"] !== undefined) {
+    fromRound = Number(parsed.values["from-round"]);
+    if (!Number.isInteger(fromRound) || fromRound < 0) {
+      throw new Error(
+        `--from-round must be a non-negative integer (got "${parsed.values["from-round"]}").`,
+      );
+    }
+  }
+
+  const reviewerModel =
+    parsed.values["reviewer-model"] ?? existing.config.reviewerModel;
+  const implementerModel =
+    parsed.values["implementer-model"] ?? existing.config.implementerModel;
+  if (reviewerModel) assertSafeCliValue(reviewerModel, "reviewer model");
+  if (implementerModel) assertSafeCliValue(implementerModel, "implementer model");
+
+  const effectiveConfig: RunConfig = {
+    ...existing.config,
+    reviewer: (parsed.values.reviewer ?? existing.config.reviewer) as ReviewerProvider,
+    reviewerModel,
+    implementer: (parsed.values.implementer ?? existing.config.implementer) as ImplementerProvider,
+    implementerModel,
+    testCmd: parsed.values["test-cmd"] ?? existing.config.testCmd,
+    pauseBetweenRounds:
+      parsed.values.pause || Boolean(existing.config.pauseBetweenRounds),
+    autoRollbackOnRegression:
+      parsed.values["auto-rollback-regression"] ||
+      Boolean(existing.config.autoRollbackOnRegression),
+    verbose: parsed.values.verbose || Boolean(existing.config.verbose),
+    mockScenario: parsed.values["mock-scenario"] ?? existing.config.mockScenario,
+  };
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "agent-loop-resume-"));
+  const renderer = createCliEventRenderer(effectiveConfig.verbose);
+  try {
+    const adapters = buildAdapters(effectiveConfig, tempDir);
+    const updated = await resumeOrchestrator(
+      {
+        runId,
+        extraRounds,
+        fromRound,
+        hint: parsed.values.hint,
+        autoRollbackOnRegression: effectiveConfig.autoRollbackOnRegression,
+        pauseBetweenRounds: effectiveConfig.pauseBetweenRounds,
+        verbose: effectiveConfig.verbose,
+        testCmd: effectiveConfig.testCmd,
+        reviewer: effectiveConfig.reviewer,
+        reviewerModel: effectiveConfig.reviewerModel,
+        implementer: effectiveConfig.implementer,
+        implementerModel: effectiveConfig.implementerModel,
+        mockScenario: effectiveConfig.mockScenario,
+      },
+      {
+        ...adapters,
+        log: effectiveConfig.verbose ? undefined : () => {},
+        onEvent: renderer.onEvent,
+        confirmNextRound: effectiveConfig.pauseBetweenRounds
+          ? promptConfirmRound
+          : undefined,
+      },
+    );
+    process.stdout.write(renderRunSummary(updated) + "\n");
+    return updated.status === "approved" ? 0 : 2;
+  } finally {
+    renderer.cleanup();
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export async function main(argv: string[]): Promise<number> {
   if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
     process.stdout.write(HELP_TEXT);
@@ -350,6 +491,9 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (subcommand === "run") {
     return handleRun(rest);
+  }
+  if (subcommand === "resume") {
+    return handleResume(rest);
   }
   if (subcommand === "runs") {
     return handleRuns();

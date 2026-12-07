@@ -13,7 +13,10 @@ export type MockScenario =
   | "default"
   | "premature-approve"
   | "stall"
-  | "blocked";
+  | "blocked"
+  | "oscillate"
+  | "repeat-fail"
+  | "regression";
 
 /**
  * Deterministic in-process mock Reviewer for offline testing.
@@ -98,6 +101,106 @@ export function createMockReviewer(
         };
       }
 
+      if (scenario === "oscillate") {
+        const decision = {
+          verdict: "CHANGES_REQUESTED" as const,
+          summary: `Round ${req.round} did not resolve both constraints simultaneously.`,
+          findings: [
+            {
+              severity: "major" as const,
+              file: "app.txt",
+              issue: "Implementation keeps flipping between state-A and state-B.",
+            },
+          ],
+          next_prompt:
+            req.round % 2 === 1
+              ? "Switch app.txt to state-B."
+              : "Switch app.txt back to state-A.",
+        };
+        return {
+          decision,
+          sessionId,
+          rawOutput: JSON.stringify(decision),
+          durationMs: 5,
+        };
+      }
+
+      if (scenario === "repeat-fail") {
+        const decision = {
+          verdict: "CHANGES_REQUESTED" as const,
+          summary: `Tests still failing on round ${req.round}.`,
+          findings: [
+            {
+              severity: "critical" as const,
+              file: "app.txt",
+              issue: "Test failure persists across rounds.",
+            },
+          ],
+          next_prompt: `Try another fix for app.txt (attempt ${req.round + 1}).`,
+        };
+        return {
+          decision,
+          sessionId,
+          rawOutput: JSON.stringify(decision),
+          durationMs: 5,
+        };
+      }
+
+      if (scenario === "regression") {
+        if (req.round === 1) {
+          const decision = {
+            verdict: "CHANGES_REQUESTED" as const,
+            summary: "Tests pass; polish formatting in app.txt.",
+            findings: [
+              {
+                severity: "minor" as const,
+                file: "app.txt",
+                issue: "Normalize output string.",
+              },
+            ],
+            next_prompt: "Refactor app.txt cleanly.",
+          };
+          return {
+            decision,
+            sessionId,
+            rawOutput: JSON.stringify(decision),
+            durationMs: 5,
+          };
+        }
+        if (req.round === 2) {
+          const decision = {
+            verdict: "CHANGES_REQUESTED" as const,
+            summary: "Round 2 regressed tests and was rolled back.",
+            findings: [
+              {
+                severity: "critical" as const,
+                file: "app.txt",
+                issue: "Refactor broke verification.",
+              },
+            ],
+            next_prompt: "Keep fixed in app.txt and finish cleanly.",
+          };
+          return {
+            decision,
+            sessionId,
+            rawOutput: JSON.stringify(decision),
+            durationMs: 5,
+          };
+        }
+        const decision = {
+          verdict: "APPROVED" as const,
+          summary: "Recovered from regression and all tests pass.",
+          findings: [],
+          next_prompt: "",
+        };
+        return {
+          decision,
+          sessionId,
+          rawOutput: JSON.stringify(decision),
+          durationMs: 5,
+        };
+      }
+
       // Default scenario: Round 1 requests fix, Round >= 2 approves
       if (req.round === 1) {
         const decision = {
@@ -152,6 +255,64 @@ export function createMockImplementer(
           summary: `Mock implementer (stall) made no edits on round ${req.round}.`,
           sessionId: "mock-impl-1",
           rawOutput: "no-op",
+          exitCode: 0,
+          durationMs: 5,
+        };
+      }
+
+      if (scenario === "oscillate") {
+        const stateVal = req.round % 2 === 1 ? "state-A\n" : "state-B\n";
+        await fs.writeFile(targetFile, stateVal, "utf8");
+        return {
+          summary: `Wrote ${stateVal.trim()} on round ${req.round}.`,
+          sessionId: "mock-impl-1",
+          rawOutput: `wrote ${stateVal.trim()}`,
+          exitCode: 0,
+          durationMs: 5,
+        };
+      }
+
+      if (scenario === "repeat-fail") {
+        await fs.writeFile(
+          targetFile,
+          `// attempt ${req.round}\nv1-buggy\n`,
+          "utf8",
+        );
+        return {
+          summary: `Attempt ${req.round} wrote v1-buggy.`,
+          sessionId: "mock-impl-1",
+          rawOutput: `attempt ${req.round}`,
+          exitCode: 0,
+          durationMs: 5,
+        };
+      }
+
+      if (scenario === "regression") {
+        if (req.round === 1) {
+          await fs.writeFile(targetFile, "fixed\n", "utf8");
+          return {
+            summary: "Round 1 wrote fixed.",
+            sessionId: "mock-impl-1",
+            rawOutput: "wrote fixed",
+            exitCode: 0,
+            durationMs: 5,
+          };
+        }
+        if (req.round === 2) {
+          await fs.writeFile(targetFile, "broken\n", "utf8");
+          return {
+            summary: "Round 2 accidentally broke app.txt.",
+            sessionId: "mock-impl-1",
+            rawOutput: "wrote broken",
+            exitCode: 0,
+            durationMs: 5,
+          };
+        }
+        await fs.writeFile(targetFile, "fixed-clean\n", "utf8");
+        return {
+          summary: "Round 3 wrote fixed-clean.",
+          sessionId: "mock-impl-1",
+          rawOutput: "wrote fixed-clean",
           exitCode: 0,
           durationMs: 5,
         };

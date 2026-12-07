@@ -25,6 +25,11 @@ export function formatRunInspection(
     `${c.dim("Repo:")}        ${manifest.repoRoot} (${manifest.workingBranch ?? manifest.originalBranch})`,
     `${c.dim("Goal:")}        ${manifest.config.goal}`,
     `${c.dim("Base Ref:")}    ${manifest.baseSnapshot.refName}`,
+    ...(manifest.bestSnapshot
+      ? [
+          `${c.dim("Best Ref:")}    ${manifest.bestSnapshot.refName} (round ${manifest.bestSnapshot.round}, ${manifest.bestSnapshot.reason})`,
+        ]
+      : []),
     rule,
   ];
 
@@ -75,6 +80,11 @@ export function formatRunInspection(
 
     if (r.snapshot) {
       lines.push(`  ${c.dim("Snapshot:")}     ${r.snapshot.refName}`);
+    }
+    if (r.rolledBackRegressionToRound !== undefined) {
+      lines.push(
+        `  ${c.dim("Rollback:")}     ${badge("REGRESSION ROLLBACK", "warn")} Restored working tree to Round ${r.rolledBackRegressionToRound}`,
+      );
     }
 
     lines.push(
